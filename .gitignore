@@ -1,0 +1,5 @@
+logs/
+certs/
+*.key
+*.pem
+.env

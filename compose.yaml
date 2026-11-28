@@ -1,0 +1,78 @@
+name: renovate-redis-mtls-reproduction
+
+services:
+  certgen:
+    image: ghcr.io/renovatebot/base-image:14.2.0@sha256:9b6e3c711ae1b245a4687a081f0a9fe86e4584dde2d342f2128d3b5d93904606
+    profiles: [tools]
+    user: "0:0"
+    entrypoint: [sh, /scripts/generate-certs.sh]
+    volumes:
+      - ./generate-certs.sh:/scripts/generate-certs.sh:ro
+      - server-tls:/certs/server
+      - client-tls:/certs/client
+
+  redis:
+    image: &redis-image redis:8.4.0-alpine@sha256:4eec4565e45aa0b3966554c866bc73211e281b0b3d89fe9a33c982e6faca809d
+    user: "12021:12021"
+    command: [redis-server, /etc/redis/redis.conf]
+    volumes:
+      - ./redis.conf:/etc/redis/redis.conf:ro
+      - server-tls:/server-tls:ro
+      - client-tls:/client-tls:ro
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - --tls
+        - --cacert
+        - /client-tls/ca.crt
+        - --cert
+        - /client-tls/client.crt
+        - --key
+        - /client-tls/client.key
+        - -h
+        - redis
+        - -p
+        - "6379"
+        - ping
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  renovate:
+    image: renovate-redis-mtls-reproduction:local
+    build:
+      context: .
+      args:
+        RENOVATE_REF: ${RENOVATE_REF:-cb9f24f047cd3a1eaea291bb97a03d8105ee4366}
+    environment:
+      LOG_LEVEL: trace
+      LOG_FORMAT: json
+      RENOVATE_PLATFORM: local
+      RENOVATE_DRY_RUN: lookup
+      RENOVATE_BINARY_SOURCE: global
+      RENOVATE_ENABLED_MANAGERS: npm
+      RENOVATE_ONBOARDING: "false"
+      RENOVATE_REQUIRE_CONFIG: optional
+      RENOVATE_REDIS_URL: rediss://redis:6379
+      RENOVATE_REDIS_PREFIX: "mtls-repro:"
+      RENOVATE_REDIS_CERTIFICATE: /tls/client.crt
+      RENOVATE_REDIS_PRIVATE_KEY: /tls/client.key
+      RENOVATE_REDIS_CERTIFICATE_AUTHORITY: /tls/ca.crt
+    volumes:
+      - client-tls:/tls:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis-cli:
+    image: *redis-image
+    profiles: [tools]
+    user: "12021:12021"
+    entrypoint: [redis-cli]
+    volumes:
+      - client-tls:/tls:ro
+
+volumes:
+  server-tls:
+  client-tls:
